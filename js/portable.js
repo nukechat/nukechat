@@ -28,7 +28,7 @@ async function buildPortable() {
     hashes.push("'sha256-" + btoa(String.fromCharCode(...new Uint8Array(d))) + "'");
   }
   const csp = doc.querySelector('meta[http-equiv="Content-Security-Policy"]');
-  if (csp) csp.setAttribute('content', csp.getAttribute('content').replace("script-src 'self'", 'script-src ' + hashes.join(' ')).replace(/; manifest-src 'self'/, '').replace(/; worker-src 'self'/, ''));
+  if (csp) csp.setAttribute('content', csp.getAttribute('content').replace("script-src 'self'", 'script-src ' + hashes.join(' ')).replace(/; manifest-src 'self'/, '').replace("worker-src 'self' blob:", 'worker-src blob:'));
   return '<!doctype html>\n' + doc.documentElement.outerHTML + '\n';
 }
 async function downloadPortable() {

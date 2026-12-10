@@ -10,8 +10,8 @@ const WP = [
     '<b>Talk.</b> Messages, files and calls flow directly, encrypted end to end.'], p2: ['In manual mode, step 1 is replaced by exchanging an invitation and a reply yourself, so no relay is used at all.'] },
   { h: 'Security model', p: ['Every session is authenticated and encrypted by code running in the browser, so relays and hosting only ever see ciphertext.'], table: [
     ['Transport', 'WebRTC DataChannel (DTLS), directly between the two browsers'],
-    ['Identity', 'A fresh ECDSA P-256 key per session; handshake messages are signed and bound to both DTLS fingerprints'],
-    ['Key agreement', 'Ephemeral ECDH P-256, then HKDF-SHA-256'],
+    ['Identity', 'A fresh ECDSA P-256 + ML-DSA-65 key pair per session; handshake messages carry both signatures (both must verify) and are bound to both DTLS fingerprints'],
+    ['Key agreement', 'Hybrid: ephemeral ECDH P-256 + ML-KEM-768 (post-quantum), all secrets and the full transcript go into HKDF-SHA-256'],
     ['Messages', 'AES-GCM, per-message keys derived from a chain key, counters against replay and reordering, padding to fixed sizes (256 B to 8 KiB)'],
     ['Quick-chat code', 'PBKDF2-SHA-256 with 600,000 iterations derives the meeting topic and key; an optional second password is mixed in'],
     ['Key renewal', 'After the handshake a second channel with new one-time keys replaces the first, which is closed'],
@@ -42,7 +42,7 @@ const WP = [
     '<b>Both people must be online at the same time.</b> There is no offline delivery, no history and no multi-device sync, by design.',
     '<b>Some metadata is still visible.</b> STUN servers and your contact can see your IP address unless you use your own TURN server; public relays can see that someone is looking for a peer and when.',
     '<b>Hard networks need help.</b> Strict NATs, corporate firewalls and some VPNs block direct links. Add a TURN server, and if you use a VPN, enable Xray TUN mode.',
-    '<b>Voice and video</b> use the browser\'s DTLS-SRTP encryption, with no second layer on top.',
+    '<b>Voice and video</b> are encrypted by the browser\'s DTLS-SRTP and, on top of it, by our own AES-256-GCM layer on every frame (keys from the post-quantum session). Calls need a browser with encoded-transform support (RTCRtpScriptTransform); without it a call does not start.',
     '<b>The protocol has not been independently audited.</b> It uses standard primitives in a custom arrangement, so treat it as unaudited until a third-party review exists.',
     '<b>The device and the host are trusted.</b> Malware, a compromised browser or screenshots defeat any chat app. Whoever controls the website could serve altered code, so for high-risk use host the portable file yourself and check it before use.'] },
   { h: 'Deployment and the portable version', p: ['There is no backend, database or environment configuration to set up.'], ol: [

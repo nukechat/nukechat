@@ -363,6 +363,7 @@ youAre:'You: {n}',   pasteFail: "Clipboard is empty or unavailable: paste the co
   calling: "Calling…",
   callWord: "Calling",
   callWord2: "Call",
+  noMediaCrypt: "Calls need a browser with encrypted media streams (RTCRtpScriptTransform). Update your browser.",
   noMic: "No microphone access (needs HTTPS, localhost or a local file)",
   spkNote: "Speaker switching depends on the browser. Volume can go up to 300%.",
   spkOn: "Speaker",
@@ -394,13 +395,13 @@ youAre:'You: {n}',   pasteFail: "Clipboard is empty or unavailable: paste the co
   lv_pathRelay: "through a TURN relay",
   lv_probe: "Probe frames on this connection's keys",
   lv_probeS: "Decryption works; a modified frame, a replayed frame and a foreign key are rejected. Real messages are not affected.",
-  lv_sigS: "The contact proved their key with an ECDSA P-256 signature; the contact ID is the hash of that key.",
+  lv_sigS: "The contact proved their key with two signatures at once, ECDSA P-256 and post-quantum ML-DSA-65; the contact ID is the hash of both keys.",
   lv_fp: "Bound to DTLS certificates",
   lv_fpS: "The signature covers both ends' certificate fingerprints: a man in the middle swapping the invitation code is detected.",
   lv_you: "Your fingerprint",
   lv_peer: "Contact fingerprint",
-  lv_cipher: "AES-256-GCM over DTLS",
-  lv_cipherS: "Keys from ECDH P-256 + HKDF-SHA256, separate per direction, fresh for every connection.",
+  lv_cipher: "AES-256-GCM + ML-KEM-768 over DTLS",
+  lv_cipherS: "Keys from ECDH P-256 + post-quantum ML-KEM-768 combined by HKDF-SHA256, separate per direction, fresh for every connection.",
   lv_ctr: "Frames: {o} sent, {i} received, {b} rejected",
   lv_ctrS: "Every frame has a unique counter: replays and tampering are dropped, length is hidden by padding.",
   lv_verYes: "Contact verified manually",
@@ -423,6 +424,10 @@ youAre:'You: {n}',   pasteFail: "Clipboard is empty or unavailable: paste the co
   tsd_nonce: "Every frame is encrypted with a new counter.",
   tst_wrongkey: "Wrong key",
   tsd_wrongkey: "A frame does not decrypt with another key.",
+  tst_hybrid: "Hybrid signature",
+  tsd_hybrid: "Both the ECDSA and the ML-DSA signature must be valid; a flaw in either one is rejected.",
+  tst_kem: "Post-quantum key exchange",
+  tsd_kem: "A modified ML-KEM ciphertext gives incompatible keys.",
   tst_safety: "Safety code",
   tsd_safety: "Same on both sides, changes with a different key.",
   tst_err: "Test error",
@@ -470,7 +475,7 @@ youAre:'You: {n}',   pasteFail: "Clipboard is empty or unavailable: paste the co
   lv_pskNoS: "Only comparing the safety code protects against a man in the middle.",
   ipNote: "Your IP address is visible to your contact in the invitation code. Add a TURN server in Settings to hide it.",
   secLimits: "Limitations",
-  secLimitsT: "Voice is encrypted by DTLS-SRTP (keys authenticated by the same handshake), not by a second layer. Without a storage password the history lies on the device in the clear. Your IP is visible to your contact and STUN servers (the TURN-only mode hides it). An active man in the middle who swaps the invitation sees the key and name you use only with this contact, but cannot read the conversation once the safety code is compared. File size is hidden to 16 KB granularity; the fact and timing of messaging are visible to the network."
+  secLimitsT: "Voice and video are encrypted twice: by DTLS-SRTP and by our own AES-256-GCM layer on every frame, with keys from the same post-quantum handshake (the codec headers of video frames stay readable). The transport itself (DTLS, TLS to the relays) stays classical. Without a storage password the history lies on the device in the clear. Your IP is visible to your contact and STUN servers (the TURN-only mode hides it). An active man in the middle who swaps the invitation sees the key and name you use only with this contact, but cannot read the conversation once the safety code is compared. File size is hidden to 16 KB granularity; the fact and timing of messaging are visible to the network."
 }
 };
 

@@ -44,7 +44,9 @@ function netInfo() {
 const cfg = { stun: true, sounds: true, theme: 'auto', ice: '', receipts: true, typing: true, relay: false, ntxt: false };
 
 if (cfg.theme === 'auto') { try { cfg.theme = matchMedia('(prefers-color-scheme:light)').matches ? 'light' : 'dark'; } catch { cfg.theme = 'dark'; } }
-const lang = 'en';
+const LANGS = ['en', 'ru', 'es', 'de', 'fr', 'zh', 'tr'];
+const LOCALES = { en: 'en-US', ru: 'ru-RU', es: 'es-ES', de: 'de-DE', fr: 'fr-FR', zh: 'zh-CN', tr: 'tr-TR' };
+const lang = (() => { try { for (const l of (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language])) { const c = String(l || '').toLowerCase().split('-')[0]; if (LANGS.includes(c)) return c; } } catch {} return 'en'; })();
 const t = (k, p) => {
   let s = (L[lang] && L[lang][k]) ?? L.en[k] ?? k;
   if (p) for (const a in p) s = s.split('{' + a + '}').join(p[a]);
@@ -74,7 +76,7 @@ async function pipe(u8, ts, max = 1 << 20) {
 const canZip = typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
 async function keyFrom(pass, salt) {
   const km = await crypto.subtle.importKey('raw', te.encode(pass), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' }, km, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 600000, hash: 'SHA-256' }, km, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
 function slim(sdp) {
   return sdp.split(/\r?\n/).filter(l => l && !(/^a=candidate:/.test(l) && (/ tcp /i.test(l) || / fe80:/i.test(l))))
@@ -205,7 +207,7 @@ function initials(name) {
   const m = /^(\p{Lu})\p{Ll}*(\p{Lu})/u.exec(name || ''); return m ? m[1] + m[2] : (g1(name) || '?').toUpperCase();
 }
 function setAv(el, name, id) { el.textContent = initials(name); const c = AVP[avIx(id || name || '?')]; el.style.background = `linear-gradient(135deg,${c[0]},${c[1]})`; }
-const loc = () => 'en-US';
+const loc = () => LOCALES[lang] || 'en-US';
 const clock = ts => new Date(ts).toLocaleTimeString(loc(), { hour: '2-digit', minute: '2-digit' });
 const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' ' + t('mb') : Math.max(1, Math.round(n / 1024)) + ' ' + t('kb');
 const fmtDur = ms => { const s = Math.floor(ms / 1000); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };

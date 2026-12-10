@@ -110,7 +110,7 @@ function rPeerNew(id, ch) {
   const p = { ch, psk: ch.psk, id, name: '', pc: null, dc: null, sess: null, hs: null, pendHs: null, ik: null, state: 'new', t0: Date.now(), dead: false, polite: R.id > id, making: false, nc: 0, offerCode: '', offerAt: 0, ansCode: '', ansAt: 0, lastCode: '', busy: false, txQ: Promise.resolve(), inCall: false, cam: false, senders: null, vs: null, stream: null, ok: false };
   R.peers.set(id, p); return p;
 }
-function rPeerKill(p) { p.dead = true; clearInterval(p.okT); if (p.hs) clearTimeout(p.hs.timer); try { p.dc && p.dc.close(); } catch {} try { p.pc && p.pc.close(); } catch {} }
+function rPeerKill(p) { p.dead = true; MC.close(p.mc); p.mc = null; clearInterval(p.okT); if (p.hs) clearTimeout(p.hs.timer); try { p.dc && p.dc.close(); } catch {} try { p.pc && p.pc.close(); } catch {} }
 function rPeerReset(p) { rPeerKill(p); if (R && R.peers.get(p.id) === p) R.peers.delete(p.id); return R ? rPeerNew(p.id, p.ch) : p; }
 const rMem = () => { const r = R; if (r) rBroadcast({ t: 'mem', ids: [r.id, ...rPeers().map(p => p.id)] }); };
 const rMissing = () => { const r = R; if (!r) return []; return [...r.known].filter(([id, at]) => Date.now() - at < 180000 && !(r.peers.get(id) && r.peers.get(id).state === 'secure')).map(([id]) => id); };
@@ -160,7 +160,7 @@ function rPc(p) {
     if (s === 'failed' || s === 'closed') rPeerLost(p);
     else if (s === 'disconnected') setTimeout(() => { if (!p.dead && pc.connectionState === 'disconnected') rPeerLost(p); }, 10000);
   };
-  pc.ontrack = e => { p.stream = e.streams[0] || p.stream || new MediaStream(); if (!e.streams[0]) p.stream.addTrack(e.track); rTiles(); };
+  pc.ontrack = e => { const mc = rMc(p); if (!mc) return; MC.recv(mc, e.receiver, e.track.kind); if (e.track.kind === 'video') MC.vp8(e.transceiver); p.stream = e.streams[0] || p.stream || new MediaStream(); if (!e.streams[0]) p.stream.addTrack(e.track); rTiles(); };
   pc.onnegotiationneeded = async () => {
     if (!p.sess || p.dead || !p.ok) return;
     try { p.making = true; await pc.setLocalDescription(); rSendTo(p, { t: 'sdp', d: pc.localDescription.toJSON() }); }
@@ -221,15 +221,15 @@ async function rHs(p) {
   const eph = await E2E.newEphemeral(), sig = await E2E.signHello(r.ident.priv, eph.pub, fpL, fpR, r.name);
   if (R !== r || p.dead) return;
   p.hs = { eph, fpL, fpR, timer: setTimeout(() => { if (!p.ok) rPeerLost(p); }, 15000) };
-  p.dc.send(JSON.stringify({ t: 'hs', v: 2, ik: b64e(r.ident.pub), ek: b64e(eph.pub), n: r.name, sig: b64e(sig) }));
-  if (p.pendHs) { const m = p.pendHs; p.pendHs = null; await rFinish(p, m); }
+  p.dc.send(JSON.stringify({ t: 'hs', v: 3, ik: b64e(r.ident.pub), ek: b64e(eph.pub), n: r.name, sig: b64e(sig) }));
+  if (p.pendHs) { const q = p.pendHs; p.pendHs = null; for (const m of q) await rFinish(p, m); }
 }
 async function rOnRaw(p, e) {
   if (p.dead) return;
   if (typeof e.data === 'string') {
-    if (e.data.length > 4000 || p.sess) return; let m; try { m = JSON.parse(e.data); } catch { return; }
-    if (!m || m.t !== 'hs') return;
-    if (!p.hs) p.pendHs = m; else await rFinish(p, m);
+    if (e.data.length > 12000 || p.sess) return; let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (!m || (m.t !== 'hs' && m.t !== 'hs2')) return;
+    if (!p.hs) (p.pendHs = p.pendHs || []).push(m); else await rFinish(p, m);
     return;
   }
   if (!p.sess) { if (p.hs && (p.early = p.early || []).length < 32) { p.early.push(e); dbg('room early frame buffered', p.id.slice(0, 4)); } return; }
@@ -241,16 +241,35 @@ async function rOnRaw(p, e) {
 function rDrainEarly(p) { const q = p.early; p.early = null; if (q) q.forEach(x => rOnRaw(p, x).catch(() => {})); }
 async function rFinish(p, m) {
   const r = R; if (p.sess || !p.hs) return;
+  p.hq = (p.hq || Promise.resolve()).then(() => rFinish0(p, m, r)).catch(() => rPeerLost(p));
+  return p.hq;
+}
+async function rFinish0(p, m, r) {
+  if (p.sess || !p.hs || R !== r || p.dead) return;
+  if (m.t === 'hs2') {
+    let ct; try { ct = b64d(String(m.ct)); } catch { return rPeerLost(p); }
+    if (p.hs.ctIn || ct.length !== E2E.LEN.ct) return rPeerLost(p);
+    p.hs.ctIn = ct; return rDerive(p, r);
+  }
+  if (p.hs.peerIk) return;
   let ik, ek, sig; try { ik = b64d(String(m.ik)); ek = b64d(String(m.ek)); sig = b64d(String(m.sig)); } catch { return rPeerLost(p); }
-  if (m.v !== 2 || ik.length !== 65 || ek.length !== 65 || sig.length !== 64 || ik[0] !== 4 || ek[0] !== 4) return rPeerLost(p);
+  if (m.v !== 3 || ik.length !== E2E.LEN.ik || ek.length !== E2E.LEN.ek || sig.length !== E2E.LEN.sig) return rPeerLost(p);
   if (ik.every((v, i) => v === r.ident.pub[i])) return rPeerLost(p);
   if ([...r.peers.values()].some(o => o !== p && o.ik && o.ik.every((v, i) => v === ik[i]))) return rPeerLost(p);
-  if (!await E2E.verifyHello(ik, sig, ek, p.hs.fpR, p.hs.fpL, typeof m.n === 'string' && m.n.length <= 64 ? m.n : '')) return rPeerLost(p);
-  let s; try { s = await E2E.deriveSession({ ephPriv: p.hs.eph.priv, ownEk: p.hs.eph.pub, peerEk: ek, ownIk: r.ident.pub, peerIk: ik, fpL: p.hs.fpL, fpR: p.hs.fpR, psk: p.psk }); } catch { return rPeerLost(p); }
+  const nm = typeof m.n === 'string' && m.n.length <= 64 ? m.n : '';
+  if (!await E2E.verifyHello(ik, sig, ek, p.hs.fpR, p.hs.fpL, nm)) return rPeerLost(p);
+  let enc; try { enc = E2E.encap(ek); } catch { return rPeerLost(p); }
   if (R !== r || p.dead) return;
-  p.hs.sig = sig; p.hs.ek = ek; p.hs.nm = typeof m.n === 'string' && m.n.length <= 64 ? m.n : '';
-  p.sess = s; p.ik = ik; p.name = cleanName(m.n) || t('peer'); dbg('room session ready', p.id.slice(0, 4)); rDrainEarly(p);
-  p.rid = await E2E.idFromPub(ik);
+  p.hs.peerIk = ik; p.hs.peerEk = ek; p.hs.sig = sig; p.hs.ek = ek; p.hs.nm = nm; p.hs.enc = enc; p.hs.pname = cleanName(m.n) || t('peer');
+  p.dc.send(JSON.stringify({ t: 'hs2', ct: b64e(enc.ct) }));
+  return rDerive(p, r);
+}
+async function rDerive(p, r) {
+  const h = p.hs; if (p.sess || !h || !h.peerIk || !h.ctIn) return;
+  let s; try { s = await E2E.deriveSession({ ephPriv: h.eph.priv, ownEk: h.eph.pub, peerEk: h.peerEk, ownIk: r.ident.pub, peerIk: h.peerIk, fpL: h.fpL, fpR: h.fpR, psk: p.psk, enc: h.enc, ctIn: h.ctIn }); } catch { return rPeerLost(p); }
+  if (R !== r || p.dead) return;
+  p.rid = await E2E.idFromPub(h.peerIk);
+  p.sess = s; p.ik = h.peerIk; p.name = h.pname; dbg('room session ready', p.id.slice(0, 4)); rDrainEarly(p);
   rSendOk(p);
 }
 function rSendOk(p) {
@@ -388,13 +407,16 @@ async function rGroupCode() {
   return d.join(' ');
 }
 
+const rMc = p => { if (!p.mc && p.sess) p.mc = MC.open(p.sess); return p.mc || null; };
 function rAddTracks(p) {
   const r = R; if (!r || !r.local || !p.pc || p.dead || p.senders || !p.ok) return;
-  p.senders = []; for (const tr of r.local.getTracks()) { const sn = p.pc.addTrack(tr, r.local); p.senders.push(sn); }
+  const mc = rMc(p); if (!mc) return;
+  p.senders = []; for (const tr of r.local.getTracks()) { const sn = p.pc.addTrack(tr, r.local); MC.send(mc, sn, tr.kind); p.senders.push(sn); }
 }
 function rRemoveTracks(p) { if (!p.senders) return; for (const sn of p.senders) { try { p.pc.removeTrack(sn); } catch {} } p.senders = null; }
 async function rCallStart() {
   const r = R; if (!r || r.inCall) return;
+  if (!MC.ok) { toast(t('noMediaCrypt'), 5000); return; }
   const AUD = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }; let s;
   try { s = await rGum({ audio: AUD, video: false }); }
   catch { toast(t('noMic'), 4200); return; }

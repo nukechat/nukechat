@@ -12,7 +12,8 @@ index.html            markup and SVG icons (no inline scripts)
 css/style.css         all styles
 js/vendor/qrcode.js   QR generator (MIT)
 js/vendor/jsqr.js     QR reading from camera and photos (Apache-2.0)
-js/crypto.js          E2E layer: ECDSA signatures, ECDH + HKDF, AES-GCM, self-tests (window.E2E)
+js/crypto.js          E2E layer: hybrid ECDSA + ML-DSA-65 signatures, ECDH + ML-KEM-768 + HKDF, AES-GCM, self-tests (window.E2E)
+js/vendor/pq.js       ML-KEM-768 / ML-DSA-65 bundle (@noble/post-quantum 0.8.0, MIT)
 js/i18n.js            English UI strings
 js/core.js            utilities, settings, screens, sheets, QR, chat list / home screen
 js/webrtc.js          WebRTC, DataChannel, handshake, connection swap after the password step

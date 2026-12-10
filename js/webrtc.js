@@ -61,7 +61,7 @@ function newPeer(isPolite) {
     if (s === 'connected' && peer && hello && session) { $('chSt').textContent = t('online'); $('chSt').className = 'on'; }
     if (s === 'failed' && (screen === 'connect' || screen === 'pw')) toast(t('connFailed'), 6000);
   };
-  pc.ontrack = e => attachRemote(e.streams[0] || new MediaStream([e.track]));
+  pc.ontrack = e => { if (!mcRecv(e)) return; attachRemote(e.streams[0] || new MediaStream([e.track])); };
   pc.onnegotiationneeded = async () => {
     if (!ready || !session) return;
     try { makingOffer = true; await pc.setLocalDescription(); sendJson({ t: 'sdp', d: pc.localDescription.toJSON(), ice: iceUntil > Date.now() }); }
@@ -152,24 +152,37 @@ async function startHandshake() {
   const sig = await E2E.signHello(ident.priv, eph.pub, fpL, fpR, me.name);
   if (mine !== genId || !liveConn()) return;
   hs = { eph, fpL, fpR, timer: setTimeout(() => { if (!session && mine === genId) { sys(t('hs_timeout')); failSecure(); } }, 10000) };
-  dc.send(JSON.stringify({ t: 'hs', v: 2, ik: b64e(ident.pub), ek: b64e(eph.pub), n: me.name, sig: b64e(sig) }));
+  dc.send(JSON.stringify({ t: 'hs', v: 3, ik: b64e(ident.pub), ek: b64e(eph.pub), n: me.name, sig: b64e(sig) }));
 }
 function failSecure() { try { dc && dc.close(); } catch {} setOnline(false); }
 async function finishHandshake(m) {
   if (session || !hs) return;
+  if (m.t === 'hs2') {
+    let ct; try { ct = b64d(String(m.ct)); } catch { sys(t('hs_bad')); return failSecure(); }
+    if (hs.ctIn || ct.length !== E2E.LEN.ct) { sys(t('hs_bad')); return failSecure(); }
+    hs.ctIn = ct; return tryDerive();
+  }
+  if (hs.peerIk) return;
   let ik, ek, sig;
   try { ik = b64d(String(m.ik)); ek = b64d(String(m.ek)); sig = b64d(String(m.sig)); } catch { sys(t('hs_bad')); return failSecure(); }
   const name = cleanName(m.n) || t('peer');
-  const claimedId = await E2E.idFromPub(ik);
-  if (m.v !== 2 || ik.length !== 65 || ek.length !== 65 || sig.length !== 64 || ik[0] !== 4 || ek[0] !== 4) { sys(t('hs_bad')); return failSecure(); }
+  if (m.v !== 3 || ik.length !== E2E.LEN.ik || ek.length !== E2E.LEN.ek || sig.length !== E2E.LEN.sig) { sys(t('hs_bad')); return failSecure(); }
   if (ik.every((v, i) => v === ident.pub[i])) { sys(t('hs_bad')); return failSecure(); }
-  if (!await E2E.verifyHello(ik, sig, ek, hs.fpR, hs.fpL, typeof m.n === 'string' && m.n.length <= 64 ? m.n : '')) { sys(t('hs_forged')); return failSecure(); }
+  const nm = typeof m.n === 'string' && m.n.length <= 64 ? m.n : '';
+  if (!await E2E.verifyHello(ik, sig, ek, hs.fpR, hs.fpL, nm)) { sys(t('hs_forged')); return failSecure(); }
+  let enc; try { enc = E2E.encap(ek); } catch { sys(t('hs_bad')); return failSecure(); }
+  const claimedId = await E2E.idFromPub(ik);
+  hs.peerIk = ik; hs.peerEk = ek; hs.ik = ik; hs.sig = sig; hs.ek = ek; hs.nm = nm; hs.enc = enc; hs.name = name; hs.claimedId = claimedId;
+  dc.send(JSON.stringify({ t: 'hs2', ct: b64e(enc.ct) }));
+  return tryDerive();
+}
+async function tryDerive() {
+  const h = hs; if (session || !h || !h.peerIk || !h.ctIn) return;
   let s;
-  try { s = await E2E.deriveSession({ ephPriv: hs.eph.priv, ownEk: hs.eph.pub, peerEk: ek, ownIk: ident.pub, peerIk: ik, fpL: hs.fpL, fpR: hs.fpR, psk: curPsk }); }
+  try { s = await E2E.deriveSession({ ephPriv: h.eph.priv, ownEk: h.eph.pub, peerEk: h.peerEk, ownIk: ident.pub, peerIk: h.peerIk, fpL: h.fpL, fpR: h.fpR, psk: curPsk, enc: h.enc, ctIn: h.ctIn }); }
   catch { sys(t('hs_bad')); return failSecure(); }
-  clearTimeout(hs.timer);
-  session = s; hs.ik = ik; hs.sig = sig; hs.ek = ek; hs.nm = typeof m.n === 'string' && m.n.length <= 64 ? m.n : '';
-  peer = { id: claimedId, name, ik };
+  clearTimeout(h.timer);
+  session = s; peer = { id: h.claimedId, name: h.name, ik: h.peerIk };
   onSecure();
 }
 async function pwSwap() {
@@ -268,7 +281,7 @@ function onRaw(e) {
     if (typeof d === 'string') {
       if (session) return;
       let m; try { m = JSON.parse(d); } catch { return; }
-      if (!m || m.t !== 'hs') return;
+      if (!m || (m.t !== 'hs' && m.t !== 'hs2')) return;
       await hsP; return finishHandshake(m);
     }
     if (!session) return;

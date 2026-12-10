@@ -296,19 +296,37 @@ const dial = v => {
     if (v && !camOn) camStart().then(() => { if (camOn) { callMin = false; callUi(); } }); else { callMin = false; callUi(); }
     return;
   }
-  if (callState || !canSend()) return; sdpUntil = Infinity; unlockAudio(); callVid = !!v; callMin = true; callState = 'calling'; sendJson({ t: 'call', v: v ? 1 : 0 }); startRing('out'); callUi();
+  if (callState || !canSend()) return; if (!MC.ok) { toast(t('noMediaCrypt'), 5000); return; } sdpUntil = Infinity; unlockAudio(); callVid = !!v; callMin = true; callState = 'calling'; sendJson({ t: 'call', v: v ? 1 : 0 }); startRing('out'); callUi();
 };
 $('btnCall').onclick = () => dial(false); $('btnVideo').onclick = () => dial(true);
 function onCallInvite(m) {
-  if (callState || !canSend()) { sendJson({ t: 'call-decline' }); return; }
+  if (callState || !canSend() || !MC.ok) { sendJson({ t: 'call-decline' }); return; }
   callVid = !!(m && m.v); $('incSub').textContent = t(callVid ? 'videoCall' : 'voiceCall');
   sdpUntil = Infinity; callMin = true; callState = 'ringing'; const nm = peer ? peer.name : t('peer'); $('incTxt').textContent = nm; setAv($('incAv'), nm, peer && peer.id);
   setHidden($('incoming'), false); startRing('in'); notify('', 'call', nm);
 }
 $('incYes').onclick = () => { unlockAudio(); setHidden($('incoming'), true, 260); if (callState !== 'ringing') return; stopRing(); sendJson({ t: 'call-accept' }); beginMedia(); };
 $('incNo').onclick = () => { setHidden($('incoming'), true, 260); stopRing(); sdpUntil = 0; if (callState === 'ringing') { sendJson({ t: 'call-decline' }); callState = null; callUi(); } };
+let mcCtx = null;
+function mcAdd(tr) {
+  const sn = pc.addTrack(tr, localStream);
+  if (!mcCtx) mcCtx = MC.open(session);
+  if (!mcCtx) { try { pc.removeTrack(sn); } catch {} throw new Error('media crypto'); }
+  MC.send(mcCtx, sn, tr.kind);
+  if (tr.kind === 'video') MC.vp8(pc.getTransceivers().find(x => x.sender === sn));
+  return sn;
+}
+function mcRecv(e) {
+  if (!mcCtx) mcCtx = MC.open(session);
+  if (!mcCtx) return false;
+  MC.recv(mcCtx, e.receiver, e.track.kind);
+  if (e.track.kind === 'video') MC.vp8(e.transceiver);
+  return true;
+}
 async function beginMedia() {
   stopRing();
+  if (!mcCtx) mcCtx = MC.open(session);
+  if (!mcCtx) { toast(t('noMediaCrypt'), 5000); sendJson({ t: 'hangup' }); endCall(false); return; }
   const AUD = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
   try {
     if (callVid) { try { localStream = await gum({ audio: AUD, video: VIDC() }); } catch { toast(t('noCam'), 4200); localStream = await gum({ audio: AUD, video: false }); } }
@@ -319,7 +337,7 @@ async function beginMedia() {
   muted = false; vol = 1;
   $('btnMute').classList.remove('on'); $('btnMute').querySelector('i').innerHTML = ic('mic');
   $('callNote').textContent = '';
-  localStream.getTracks().forEach(tr => { const sn = pc.addTrack(tr, localStream); if (tr.kind === 'video') vidSender = sn; });
+  localStream.getTracks().forEach(tr => { const sn = mcAdd(tr); if (tr.kind === 'video') vidSender = sn; });
   camOn = !!localStream.getVideoTracks().length; if (camOn) { $('locVid').srcObject = new MediaStream(localStream.getVideoTracks()); $('locVid').play().catch(() => {}); sendJson({ t: 'cam', on: true }); }
   callState = 'active'; setTimeout(() => { if (callState === 'active') sendJson({ t: 'cam', on: camOn, scr: scrOn ? 1 : 0 }); }, 1500); setTimeout(() => { if (callState === 'active') sendJson({ t: 'cam', on: camOn, scr: scrOn ? 1 : 0 }); }, 5000); callT0 = Date.now(); callMin = !camOn; answerBeep();
   unlockAudio(); applyVol(); callUi(); vidUi(); wakeOn(); if (camOn) tuneSender(vidSender); audioEl.play().catch(() => {});
@@ -369,7 +387,7 @@ async function camStart() {
   let tr; try { tr = (await navigator.mediaDevices.getUserMedia({ video: VIDC() })).getVideoTracks()[0]; } catch { toast(t('noCam'), 4200); return; }
   if (!localStream || !pc || callState !== 'active') { tr.stop(); return; }
   localStream.addTrack(tr);
-  if (vidSender) { try { await vidSender.replaceTrack(tr); } catch { vidSender = pc.addTrack(tr, localStream); } } else vidSender = pc.addTrack(tr, localStream);
+  if (vidSender) { try { await vidSender.replaceTrack(tr); } catch { vidSender = mcAdd(tr); } } else vidSender = mcAdd(tr);
   camOn = true; $('locVid').srcObject = new MediaStream([tr]); $('locVid').play().catch(() => {}); sendJson({ t: 'cam', on: true }); vidUi(); tuneSender(vidSender);
 }
 const bigIsLocal = () => $('call').classList.contains('swap');
@@ -384,7 +402,7 @@ async function scrStart() {
   try { tr.contentHint = 'motion'; } catch {}
   camWas = camOn && !scrOn;
   localStream.getVideoTracks().forEach(x => { x.stop(); localStream.removeTrack(x); }); localStream.addTrack(tr);
-  if (vidSender) { try { await vidSender.replaceTrack(tr); } catch { vidSender = pc.addTrack(tr, localStream); } } else vidSender = pc.addTrack(tr, localStream);
+  if (vidSender) { try { await vidSender.replaceTrack(tr); } catch { vidSender = mcAdd(tr); } } else vidSender = mcAdd(tr);
   dbg('screen share start'); scrTrack = tr; scrOn = true; camOn = true; tuneSender(vidSender); tr.onended = () => { if (scrTrack === tr) scrStop(true); };
   $('locVid').srcObject = new MediaStream([tr]); $('locVid').play().catch(() => {}); sendJson({ t: 'cam', on: true, scr: 1 }); vidUi();
   if (callMin) { callMin = false; callUi(); }
@@ -418,6 +436,7 @@ function endCall(notifyPeer) {
   stopRing(); wakeOff(); sdpUntil = Date.now() + 8000;
   zpStop(false); if (localStream) { localStream.getTracks().forEach(tr => tr.stop()); localStream = null; }
   if (pc && pc.signalingState !== 'closed') pc.getSenders().forEach(s => { try { pc.removeTrack(s); } catch {} });
+  MC.close(mcCtx); mcCtx = null;
   try { srcNode && srcNode.disconnect(); } catch {} srcNode = null; remoteStream = null;
   camOn = peerCam = peerScr = callVid = scrOn = camWas = false; scrTrack = null; vidSender = null; drawReset(); $('call').classList.remove('swap', 'hideui'); zoomReset($('locVid')); zoomReset($('remVid')); $('remVid').srcObject = null; $('locVid').srcObject = null;
   try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch {}
