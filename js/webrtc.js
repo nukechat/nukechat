@@ -100,7 +100,7 @@ function bindDc(ch) {
       pwStop(true); flowStage('hs'); pwShareClose();
     } else if (PW.seam) flowDetail('go', t('fd_swap'));
     if (!PW.seam) { show('chat', false, screen === 'connect' || screen === 'pw'); fxShow(); }
-    setOnline(true, true); hsP = startHandshake();
+    setOnline(true, true); hsP = startHandshake().catch(err => { dbg('hs start error ' + (err && err.message)); console.error(err); sys(t('hs_bad')); failSecure(); });
   };
   dc.onclose = () => setOnline(false);
   dc.onmessage = onRaw;
@@ -152,7 +152,7 @@ async function startHandshake() {
   const sig = await E2E.signHello(ident.priv, eph.pub, fpL, fpR, me.name);
   if (mine !== genId || !liveConn()) return;
   hs = { eph, fpL, fpR, timer: setTimeout(() => { if (!session && mine === genId) { sys(t('hs_timeout')); failSecure(); } }, 10000) };
-  dc.send(JSON.stringify({ t: 'hs', v: 3, ik: b64e(ident.pub), ek: b64e(eph.pub), n: me.name, sig: b64e(sig) }));
+  dbg('hs tx'); dc.send(JSON.stringify({ t: 'hs', v: 3, ik: b64e(ident.pub), ek: b64e(eph.pub), n: me.name, sig: b64e(sig) }));
 }
 function failSecure() { try { dc && dc.close(); } catch {} setOnline(false); }
 async function finishHandshake(m) {
@@ -182,7 +182,7 @@ async function tryDerive() {
   try { s = await E2E.deriveSession({ ephPriv: h.eph.priv, ownEk: h.eph.pub, peerEk: h.peerEk, ownIk: ident.pub, peerIk: h.peerIk, fpL: h.fpL, fpR: h.fpR, psk: curPsk, enc: h.enc, ctIn: h.ctIn }); }
   catch { sys(t('hs_bad')); return failSecure(); }
   clearTimeout(h.timer);
-  session = s; peer = { id: h.claimedId, name: h.name, ik: h.peerIk };
+  dbg('session derived'); session = s; peer = { id: h.claimedId, name: h.name, ik: h.peerIk };
   onSecure();
 }
 async function pwSwap() {
@@ -282,7 +282,8 @@ function onRaw(e) {
       if (session) return;
       let m; try { m = JSON.parse(d); } catch { return; }
       if (!m || (m.t !== 'hs' && m.t !== 'hs2')) return;
-      await hsP; return finishHandshake(m);
+      dbg('hs rx ' + m.t + ' len ' + d.length); await hsP;
+      try { return await finishHandshake(m); } catch (err) { dbg('hs error ' + (err && err.message)); console.error(err); sys(t('hs_bad')); return failSecure(); }
     }
     if (!session) return;
     try {

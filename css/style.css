@@ -78,6 +78,9 @@ input,textarea,.sas,code,.selectable{-webkit-user-select:text;user-select:text}
 @keyframes pls{50%{box-shadow:0 0 0 6px rgba(79,140,255,.28)}}
 .btns{display:flex;gap:8px;flex-wrap:wrap}
 .btns .btn{flex:1 1 92px;width:auto}
+#fShare{flex-wrap:nowrap;margin:2px 0 14px}
+#fShare .btn{flex:1 1 0;min-width:0;padding:10px 4px;gap:5px;white-space:nowrap;font-size:13.5px}
+#fShare .btn span{overflow:hidden;text-overflow:ellipsis}
 .field,.card textarea{display:block;width:100%;background:var(--s2);border:1.5px solid transparent;border-radius:13px;padding:13px 14px;outline:none;font-size:16px;transition:border-color .15s}
 .field:focus,.card textarea:focus{border-color:var(--acc)}
 .card textarea{min-height:88px;resize:none;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;word-break:break-all;margin-top:8px}

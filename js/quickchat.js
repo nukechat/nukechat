@@ -141,6 +141,7 @@ function flowHint() {
 }
 function flowShow() {
   flowAt = Date.now(); clearInterval(flowHintT); flowHintT = setInterval(flowHint, 2000); $('fHint').classList.add('hidden'); $('fsteps').classList.add('hidden'); $('fnowT').parentNode.classList.remove('hidden'); $('fMore').textContent = t('fMore');
+  $('fShare').classList.toggle('hidden', pwModeCur !== 'create');
   flowCur = -1; flowBad = false; $('pwCard').classList.add('hidden'); $('pwChoice').classList.add('hidden'); $('pwFlow').classList.remove('hidden');
   $('fRetry').classList.add('hidden'); $('fCancel').classList.remove('hidden'); $('fdet').classList.add('hidden');
   vizSet($('fviz'), 'key'); flowStage('key');
@@ -149,12 +150,13 @@ let pwModeCur = null;
 function flowHide() { clearInterval(flowHintT); $('pwFlow').classList.add('hidden'); $('pwCard').classList.toggle('hidden', !pwModeCur); $('pwChoice').classList.toggle('hidden', !!pwModeCur); }
 function flowStage(id) {
   const i = FLOW.indexOf(id); if (i <= flowCur || flowBad) return;
+  if (i >= FLOW.indexOf('direct')) $('fShare').classList.add('hidden');
   flowCur = i; flowAt = Date.now(); vizSet($('fviz'), id); flowPaint(); flowHint(); if (id === 'done') $('fCancel').classList.add('hidden');
 }
 function flowErr(msg) {
   if (flowBad) return; PW.seam = false; PW.flow = false;
   const oc = PW.oldClose; PW.oldClose = null; try { oc && oc(); } catch {} teardown();
-  flowBad = true; vizSet($('fviz'), 'err'); flowPaint();
+  flowBad = true; $('fShare').classList.add('hidden'); vizSet($('fviz'), 'err'); flowPaint();
   const e = $('fdet'); e.className = 'stat bad'; $('fdetT').textContent = msg || t('flowLost');
   $('fCancel').classList.add('hidden'); $('fRetry').classList.remove('hidden');
 }
@@ -304,7 +306,8 @@ $('pwGen').onclick = () => { $('pwPass').value = pwGenerate(pwModeCur === 'creat
 $('pwXon').onchange = () => { $('pwPass').value = pwGenerate($('pwXon').checked); pwStrength(); if ($('pwXon').checked) $('pwX').focus(); };
 $('pwX').addEventListener('keydown', e => { if (e.key === 'Enter') pwStart(); });
 document.addEventListener('securitypolicyviolation', e => { if (PW.on && /^wss?:/i.test(e.blockedURI || '')) pwSet('bad', t('pwBlocked')); });
-$('pwCopy').onclick = async () => { const v = pwCanon($('pwPass').value); if (!v) return; try { await navigator.clipboard.writeText(v); toast(t('copied')); } catch { toast(t('copyFail')); } };
+const pwCopyCode = async () => { const v = pwCanon($('pwPass').value); if (!v) return; try { await navigator.clipboard.writeText(v); toast(t('copied')); } catch { toast(t('copyFail')); } };
+$('pwCopy').onclick = pwCopyCode; $('fsCopy').onclick = pwCopyCode;
 function pwStrength() {
   const ok = !!pwCanon($('pwPass').value), n = $('pwHint');
   const j = pwModeCur === 'join'; n.textContent = ok && j ? t('pwOk') : ''; n.className = 'note ' + (ok && j ? 'good' : ''); pwXUi();
@@ -327,16 +330,18 @@ $('pwPass').addEventListener('keydown', e => { if (e.key === 'Enter') pwStart();
 $('pwGo').onclick = pwStart;
 $('pwCancel').onclick = () => pwStop();
 const pwShareClose = () => { if (sheetOpen && $('sheet').querySelector('#pwQrBox')) closeSheet(); };
-$('pwQr').onclick = async () => {
+const pwShowQr = async () => {
   const v = pwCanon($('pwPass').value); if (!v) return toast(t('pwShort'), 3500);
   if (!PW.on) { await pwStart(); if (!PW.on) return; }
   openSheet(`<h3>${esc(t('pwQrH'))}</h3><p class="note" style="margin:0">${esc(t('pwQrP'))}</p><div class="qrbox" id="pwQrBox"></div><button class="btn" id="pwQrOk">${esc(t('close'))}</button>`,
     s => { showQr(s.querySelector('#pwQrBox'), (PW.kind === 'share' ? 'FS1:' : 'PW1:') + v); s.querySelector('#pwQrOk').onclick = closeSheet; });
 };
-$('pwLink').onclick = async () => {
+$('pwQr').onclick = pwShowQr; $('fsQr').onclick = pwShowQr;
+const pwCopyLink = async () => {
   const v = pwCanon($('pwPass').value); if (!v) return toast(t('pwShort'), 3500);
   try { await navigator.clipboard.writeText(location.href.split('#')[0] + (PW.kind === 'share' ? '#s=' : '#p=') + v); toast(t('pwLinkCopied')); } catch { toast(t('copyFail')); }
 };
+$('pwLink').onclick = pwCopyLink; $('fsLink').onclick = pwCopyLink;
 async function pwLinkOpen(code, kind = 'chat') {
   const c = pwCanon(code); if (!c) { toast(t('pwScanBad'), 4000); return; }
   if (await askConfirm(t(kind === 'share' ? 'shLinkQ' : 'pwLinkQ'), t(kind === 'share' ? 'shLinkT' : 'pwLinkT'), t('rmEnter'))) { openPw(c, kind); pwJoinGo(); }
