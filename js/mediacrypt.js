@@ -8,38 +8,41 @@ function MCORE(subtle) {
   const hkey = (master, salt, sp, kind) => subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt, info: te.encode('P2P-MEDIA-FRAME-v3|' + sp + '|' + kind) }, master, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   const importMaster = raw => subtle.importKey('raw', raw, 'HKDF', false, ['deriveKey']);
   const ivOf = c => { const iv = new Uint8Array(12); new DataView(iv.buffer).setUint32(8, c); return iv; };
+  const cat2 = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
   function sealer(master, sp, kind) {
     const salt = globalThis.crypto.getRandomValues(new Uint8Array(8)), key = hkey(master, salt, sp, kind); let ctr = 0;
     return async (plain, pre) => {
       if (ctr >= 0xFFFFFFFF) throw new Error('counter exhausted');
       const n = Math.min(pre, plain.length), c = ctr++;
-      const out = new Uint8Array(HL + plain.length + 16);
-      out[0] = MAGIC; out[1] = sp; out[2] = kindId(kind); out[3] = n; out.set(salt, 4); new DataView(out.buffer).setUint32(12, c);
-      out.set(plain.subarray(0, n), HL);
-      const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: ivOf(c), additionalData: out.slice(0, HL + n), tagLength: 128 }, await key, plain.subarray(n)));
-      out.set(ct, HL + n);
+      const hdr = new Uint8Array(HL);
+      hdr[0] = MAGIC; hdr[1] = sp; hdr[2] = kindId(kind); hdr[3] = n; hdr.set(salt, 4); new DataView(hdr.buffer).setUint32(12, c);
+      const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: ivOf(c), additionalData: cat2(plain.subarray(0, n), hdr), tagLength: 128 }, await key, plain.subarray(n)));
+      const out = new Uint8Array(n + ct.length + HL);
+      out.set(plain.subarray(0, n)); out.set(ct, n); out.set(hdr, n + ct.length);
       return out;
     };
   }
   function opener(master, expSp, kind) {
     const ks = new Map();
     return async data => {
-      if (data.length < HL + 16 || data[0] !== MAGIC || data[1] !== expSp || data[2] !== kindId(kind)) return null;
-      const n = data[3];
+      if (data.length < HL + 16) return null;
+      const hdr = data.slice(data.length - HL);
+      if (hdr[0] !== MAGIC || hdr[1] !== expSp || hdr[2] !== kindId(kind)) return null;
+      const n = hdr[3];
       if (kind === 'video' ? n > MAXPFX : n !== 0) return null;
-      if (data.length < HL + n + 16) return null;
-      const sid = Array.from(data.subarray(4, 12), x => x.toString(16).padStart(2, '0')).join('');
-      const known = ks.get(sid), st = known || { key: hkey(master, data.slice(4, 12), expSp, kind), max: -1, seen: new Set() };
+      if (data.length < n + HL + 16) return null;
+      const sid = Array.from(hdr.subarray(4, 12), x => x.toString(16).padStart(2, '0')).join('');
+      const known = ks.get(sid), st = known || { key: hkey(master, hdr.slice(4, 12), expSp, kind), max: -1, seen: new Set() };
       if (!known && ks.size >= 8) return null;
-      const c = new DataView(data.buffer, data.byteOffset).getUint32(12);
+      const c = new DataView(hdr.buffer).getUint32(12);
       if (c + WIN <= st.max || st.seen.has(c)) return null;
       let pt;
-      try { pt = new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: ivOf(c), additionalData: data.slice(0, HL + n), tagLength: 128 }, await st.key, data.subarray(HL + n))); }
+      try { pt = new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: ivOf(c), additionalData: cat2(data.subarray(0, n), hdr), tagLength: 128 }, await st.key, data.subarray(n, data.length - HL))); }
       catch { return null; }
       if (!known) ks.set(sid, st);
       st.seen.add(c);
       if (c > st.max) { st.max = c; if (st.seen.size > 2 * WIN) for (const x of st.seen) if (x + WIN <= st.max) st.seen.delete(x); }
-      const out = new Uint8Array(n + pt.length); out.set(data.subarray(HL, HL + n)); out.set(pt, n);
+      const out = new Uint8Array(n + pt.length); out.set(data.subarray(0, n)); out.set(pt, n);
       return out;
     };
   }
@@ -102,14 +105,14 @@ async function selfTest() {
     const s1 = C.sealer(m, 1, 'video'), o2 = C.opener(m, 1, 'video');
     const f1 = await s1(frame, 10), f2 = await s1(frame, 3);
     const back = await o2(f1);
-    const roundtrip = eq(back, frame) && eq(f1.subarray(16, 26), frame.subarray(0, 10)) && !eq(f1.subarray(26, 56), frame.subarray(10, 40));
+    const roundtrip = eq(back, frame) && eq(f1.subarray(0, 10), frame.subarray(0, 10)) && !eq(f1.subarray(10, 40), frame.subarray(10, 40));
     const bad = f1.slice(); bad[40] ^= 1;
     const tamper = (await C.opener(m, 1, 'video')(bad)) === null;
     const replay = (await o2(f1)) === null && eq(await o2(f2), frame);
     const reflect = (await C.opener(m, 2, 'video')(f1)) === null;
     const wrongKey = (await C.opener(m2, 1, 'video')(f1)) === null;
     const kind = (await C.opener(m, 1, 'audio')(f1)) === null;
-    const sa = C.sealer(m, 2, 'audio'), au = await sa(frame, 0), audio = eq(await C.opener(m, 2, 'audio')(au), frame) && !eq(au.subarray(16, 40), frame.subarray(0, 24));
+    const sa = C.sealer(m, 2, 'audio'), au = await sa(frame, 0), audio = eq(await C.opener(m, 2, 'audio')(au), frame) && !eq(au.subarray(0, 24), frame.subarray(0, 24));
     return roundtrip && tamper && replay && reflect && wrongKey && kind && audio;
   } catch { return false; }
 }
